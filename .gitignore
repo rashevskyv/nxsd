@@ -1,0 +1,9 @@
+bin/
+obj/
+out/
+work/
+backup/
+fakecard/
+fakecard/
+backup/
+fakecard-hashes.txt

@@ -1,0 +1,37 @@
+# nxsd
+
+Reads a Nintendo Switch SD card on the PC, with the owner's own keys. Stage 0 is a read-only probe.
+
+    dotnet build src/Nxsd -c Release
+    nxsd selftest
+    nxsd probe --sd H:\ [--out D:\git\dev\nxsd\out]
+
+The probe never writes to the card and never prints key material. Output: `out\probe.json` and
+`out\apprecdb-header-diff.txt`. Each step fails soft and records its error in the JSON.
+
+## Stage packages
+
+    nxsd stage --sd ROOT --work DIR\work --nsp FILE...
+
+Use `--nsp` for .nsp, .nsz, .xci and .xcz files. You can mix formats and repeat the option.
+Stage reads PFS0 packages and the secure partition of game cards. It skips system update titles.
+Allow space on the work drive for the decompressed NCAs plus 64 MiB.
+Stage writes GameCard headers as System and records each logical NCA's `stored_sha256` in
+`stage-report.json`. A warning for `converted_header: other` means that all section hashes
+passed but the original content ID could not be reproduced.
+
+## Apply
+
+    nxsd apply --work DIR\work --sd ROOT --confirm-write [--verify full|quick]
+
+`--verify quick` replaces the full read-back of each copied NCA with a check of the part count, the exact part sizes and the first and last 4 MiB of every part (whole part up to 8 MiB), read from the device and compared with the staged parts. All other checks stay. Run `verify-nca` later for the full check.
+
+## Verify registered NCA folders
+
+    nxsd verify-nca --sd ROOT [--keys DIR] [--id <32 hex>[,...]] [--nsp FILE]
+
+This read-only command checks all emuMMC `registered` NCA folders or the selected IDs.
+It prints the logical size, content database size when known, and SHA-256 content ID result.
+For matching NSP entries it compares logical bytes, counts unmatched tails, and shows at most
+10 differing ranges as hexadecimal offsets `[start,end)`. The end offset is excluded.
+It exits with 0 on success and 1 for mismatches, missing IDs, or read errors.
