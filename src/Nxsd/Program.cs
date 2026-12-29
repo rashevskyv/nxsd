@@ -4,6 +4,7 @@ Console.OutputEncoding = new System.Text.UTF8Encoding(false);   // the GUI decod
 try
 {
     if (args.Length >= 1 && args[0] == "selftest") { SelfTest.Run(); return 0; }
+    if (args.Length >= 1 && args[0] == "mcp") return McpServer.Run();   // MCP over stdin/stdout, see McpServer.cs
 
     // options: --name value pairs; --nsp may repeat; --confirm-write is a flag
     var o = new Dictionary<string, string>(); var nsps = new List<string>(); var removes = new List<ulong>(); var moves = new List<ulong>(); bool confirm = false, force = false, discardRollback = false, streamed = false, planOnly = false;
