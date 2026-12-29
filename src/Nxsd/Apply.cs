@@ -98,6 +98,7 @@ public class Apply
             return new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
         }
         catch (Exception e) when (e is IOException && (e.HResult & 0xffff) == 32 ||
+            e is IOException && !OperatingSystem.IsWindows() && e.HResult is 11 or 35 ||   // EWOULDBLOCK from flock
             e is UnauthorizedAccessException && OperatingSystem.IsWindows() && DeletePending(path))
         {
             throw new InvalidDataException("target is locked by another nxsd process: " + target, e);
@@ -544,6 +545,7 @@ public class Apply
             if (!File.Exists(dst)) return false;
             using var staged = File.OpenHandle(part, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.SequentialScan);
             using var card = File.OpenHandle(dst, FileMode.Open, FileAccess.Read, FileShare.Read, (FileOptions)0x20000000);
+            Platform.DropCache(card);
             long length = RandomAccess.GetLength(staged);
             if (RandomAccess.GetLength(card) != length) return false;
             long second = Math.Max(Edge, length - Edge);
@@ -585,7 +587,8 @@ public class Apply
                 stream.Flush(true);
             }
             const uint MOVEFILE_REPLACE_EXISTING = 1, MOVEFILE_WRITE_THROUGH = 8;
-            if (!MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            if (!OperatingSystem.IsWindows()) Platform.ReplaceDurably(tmp, path);
+            else if (!MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         }
         finally { File.Delete(tmp); }
@@ -701,6 +704,7 @@ public class Apply
 
     internal static (ulong available, long cluster) CardSpace(string directory)
     {
+        if (!OperatingSystem.IsWindows()) return Platform.Space(directory);
         string path = Path.TrimEndingDirectorySeparator(directory) + Path.DirectorySeparatorChar;
         if (!GetDiskFreeSpaceW(Path.GetPathRoot(path), out uint sectors, out uint bytes, out _, out _) ||
             !GetDiskFreeSpaceExW(path, out ulong available, IntPtr.Zero, IntPtr.Zero))
@@ -968,6 +972,7 @@ public class Apply
             + saveBlocks.Count(s => s.Count > 0) + 1 + userCopies.Count + (userCopies.Count > 0 ? 1 : 0);
         foreach (var line in ApplyPlanLines(copies.Count, copies.Sum(c => c.parts.Length), copies.Sum(c => c.parts.Sum(part => new FileInfo(part).Length)),
             reused.Count, moves.Count, copies.Count(c => c.replacement != null), saveBlocks, steps)) Emit(line);
+        Platform.RequireAttributes(sd);   // before the first write, not after gigabytes of copying
 
         var createdBuckets = new List<string>();
         var createdNcas = new List<string>();
@@ -1045,9 +1050,7 @@ public class Apply
             else createdNcas.Add(copy.folder);
             SaveManifest();
             CopyNca(work, copy.folder, copy.parts, stage, writing);
-            File.SetAttributes(copy.folder, File.GetAttributes(copy.folder) | FileAttributes.Archive);
-            if ((File.GetAttributes(copy.folder) & FileAttributes.Archive) == 0)
-                throw new InvalidDataException("could not set the NCA directory archive attribute");
+            Platform.SetArchive(copy.folder);
             Log("copied " + copy.folder);
         }
         writing.Finish();
@@ -1060,6 +1063,7 @@ public class Apply
         verifying.Finish();
         Log($"NCAs: {reused.Count} reused, {copies.Count} copied, {moves.Count + replaced.Count} moved to trash{(quick ? " (quick check)" : "")}");
 
+        Platform.SyncVolume(sd);   // the NCA folders are on the card before any database names them
         if (saves[S124].changed.Count > 0) Step("writing save", $"{S124} ({saves[S124].changed.Count} block(s))");
         WriteBlocks(card, saves[S124].after, saves[S124].changed);
         card.Dispose();
@@ -1077,6 +1081,7 @@ public class Apply
         Step("checking", "the card against the staged result");
         int rc = VerifyApplied();
         if (rc != 0) return rc;
+        Platform.SyncVolume(sd);
         M["finished"] = DateTime.UtcNow.ToString("o");
         SaveManifest();
         if (File.Exists(pending)) File.Delete(pending);
@@ -1166,7 +1171,8 @@ public class Apply
                 if (complete ? Sha(file.FullName) != hash.GetString() : !IsPartPrefix(file, Path.Combine(work, path)))
                     return false;
             }
-            if (complete && StoredHash(entry) is string stored)
+            // without the attribute (power loss, a failed set) it cannot be opened as one file; the part hashes already match
+            if (complete && StoredHash(entry) is string stored && Platform.IsArchive(folder))
             {
                 if (content == null) return false;
                 using var f = Probe.OpenRead(content, relative);
@@ -1381,6 +1387,7 @@ public class Apply
                     if (Directory.Exists(path)) Deleted(path);
                 foreach (var path in createdBuckets)
                     DeleteEmpty(path);
+                Platform.SyncVolume(sd);   // the moves are on the card before the manifest says restored
 
                 Step("checking", "the card against the saved before-state");
                 Check("before");

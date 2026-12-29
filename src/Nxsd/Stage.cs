@@ -152,10 +152,9 @@ public partial class Stage
                 // NCAs that are adopted by rename need no room again
                 long required = checked(titles.SelectMany(t => t.Ncas).DistinctBy(n => n.IdHex)
                     .Where(n => prestage == null || !prestage.TryGetValue(n.IdHex, out var w) || w.Size != n.Size).Sum(n => n.Size) + (64L << 20));
-                string root = Path.GetPathRoot(work);
-                long free = new DriveInfo(root).AvailableFreeSpace;
+                long free = Platform.FreeSpace(work);
                 if (free < required)
-                    throw new IOException($"not enough space on {root} for stage: need {required} bytes including 64 MiB reserve, available {free}");
+                    throw new IOException($"not enough space for stage in {work}: need {required} bytes including 64 MiB reserve, available {free}");
             }
             catch (Exception e)
             {
@@ -396,12 +395,12 @@ public partial class Stage
         public bool PartsOk => Parts.Take(Parts.Count - 1).All(p => p == 0xFFFF0000) && Parts[^1] <= 0xFFFF0000;
     }
 
-    static Layout LayoutOf(string ncaDir, AesXtsFileSystem axc, string ncaPath)
+    static Layout LayoutOf(string ncaDir, AesXtsFileSystem axc, string ncaPath, bool staged = false)
     {
         var parts = new DirectoryInfo(ncaDir).GetFiles().OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => f.Length).ToList();
         using var f = Probe.OpenRead(axc, ncaPath);
         f.GetSize(out long logical).ThrowIfFailure();
-        bool archive = new DirectoryInfo(ncaDir).Attributes.HasFlag(FileAttributes.Archive);
+        bool archive = Platform.IsArchive(ncaDir, staged);
         return new Layout(Path.GetFileName(ncaDir), parts, parts.Sum(), logical, archive);
     }
 
@@ -507,7 +506,7 @@ public partial class Stage
                 }
                 if (conversion == "other") Console.WriteLine($"WARNING: {n.Name}: converted_header: other (verified all sections)");
                 if (conversion == "unverified") WarnUnverified(t.Name, n.Name, why);
-                var lay = LayoutOf(folder, axc, path);
+                var lay = LayoutOf(folder, axc, path, staged: true);
                 if (!lay.Pad16 || !lay.PartsOk || !lay.Archive || lay.Logical != n.Size) throw new InvalidDataException($"created {n.Name} does not follow the card layout rule: {lay}");
                 written.Add(new Written(path, n.Size, lay.Physical, lay.Tail, lay.Parts.Count, lay.Archive, stored, conversion, why));
             }
@@ -555,7 +554,7 @@ public partial class Stage
             if (!sources.TryGetValue(info.FullName, out var s) || s.size != info.Length || s.mtime != info.LastWriteTimeUtc.Ticks)
                 return "source package changed or not prestaged: " + info.Name;
         }
-        if (!string.Equals(Path.GetPathRoot(FinalPath(prestaged)), Path.GetPathRoot(FinalPath(work)), StringComparison.OrdinalIgnoreCase))
+        if (!Platform.SameVolume(FinalPath(prestaged), FinalPath(work)))
             return "prestage folder and work folder are on different volumes";
         var ncas = new Dictionary<string, Written>();
         var parts = new Dictionary<string, Dictionary<string, string>>();
@@ -584,7 +583,7 @@ public partial class Stage
             Directory.CreateDirectory(Path.GetDirectoryName(to));
             Directory.Move(from, to);
             // opening it with the current card keys at its registered path proves the same SD seed
-            var lay = LayoutOf(to, axc, path);
+            var lay = LayoutOf(to, axc, path, staged: true);
             var names = Directory.GetFiles(to).Select(Path.GetFileName).ToHashSet(StringComparer.Ordinal);
             if (lay.Pad16 && lay.PartsOk && lay.Archive && lay.Logical == n.Size && lay.Physical == e.Physical && names.SetEquals(parts.Keys))
             {
@@ -706,10 +705,9 @@ public partial class Stage
         DropDuplicates(titles);
         UseKeys(ks, NeededTickets());
         long required = checked(titles.SelectMany(t => t.Ncas).DistinctBy(n => n.IdHex).Sum(n => n.Size) + (64L << 20));
-        string root = Path.GetPathRoot(work);
-        long free = new DriveInfo(root).AvailableFreeSpace;
+        long free = Platform.FreeSpace(work);
         if (free < required)
-            throw new IOException($"not enough space on {root} for prestage: need {required} bytes including 64 MiB reserve, available {free}");
+            throw new IOException($"not enough space for prestage in {work}: need {required} bytes including 64 MiB reserve, available {free}");
         var written = ConvertNcas(Path.Combine(work, "sdroot"), false);
         var ids = titles.SelectMany(t => t.Ncas).Select(n => n.IdHex).Distinct().ToList();
         string contents = Path.Combine(work, "sdroot", "Nintendo", "Contents");

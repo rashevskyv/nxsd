@@ -206,13 +206,45 @@ public static partial class SelfTest
 
             Check(Apply.RequiredSpace([0, 1, 4096, 4097], 3, 4096) == (64L << 20) + 7 * 4096,
                 "space rounds each file and includes directories and margin");
-            if (OperatingSystem.IsWindows())
+            using (var disk = new MemoryStream())
+            using (var fat = DiscUtils.Fat.FatFileSystem.FormatFloppy(disk, DiscUtils.FloppyDiskType.HighDensity, "SELFTEST"))
             {
-                Apply.CheckSpace(root, [1], 1);
-                bool failed = false;
-                try { Apply.CheckSpace(Path.Combine(root, "missing"), [1], 0); }
-                catch (IOException) { failed = true; }
-                Check(failed, "unavailable free space refused");
+                string inside = NandUserFs.NcaFile("000000AB", "0123456789abcdef0123456789abcdef");
+                fat.CreateDirectory(inside[..inside.LastIndexOf('\\')]);
+                using (var f = fat.OpenFile(inside, FileMode.CreateNew, FileAccess.Write)) f.WriteByte(1);
+                Check(fat.FileExists(inside) && fat.DirectoryExists(@"Contents\registered\000000AB"), "internal memory FAT paths work on this platform");
+            }
+
+            Apply.CheckSpace(root, [1], 1);
+            bool failed = false;
+            try { Apply.CheckSpace(Path.Combine(root, "missing"), [1], 0); }
+            catch (IOException) { failed = true; }
+            Check(failed, "unavailable free space refused");
+
+            if (OperatingSystem.IsLinux())
+            {
+                // TMPDIR on a vfat or exfat card runs the FAT branch; elsewhere the refusal is checked
+                string folder = Directory.CreateDirectory(Path.Combine(root, "attributes.nca")).FullName;
+                string only = Path.Combine(folder, "00"), next = Path.Combine(root, "next");
+                File.WriteAllText(only, "old");
+                File.WriteAllText(next, "new");
+                Check(!Platform.IsArchive(folder), "a new folder has no archive attribute");
+                bool fat = !Throws(() => Platform.SetArchive(folder));
+                Check(Platform.IsArchive(folder) == fat,
+                    fat ? "FAT archive attribute set and read back" : "no FAT attributes here: a card write is refused");
+                Check(Platform.IsArchive(folder, staged: true), "a folder of parts counts as archive in the work folder");
+                bool refused = false;
+                try { Platform.RequireAttributes(root); }
+                catch (IOException) { refused = true; }
+                Check(refused == !fat && Directory.GetDirectories(root, ".nxsd-attr-*").Length == 0,
+                    "a mount that cannot set the attribute is refused before an install");
+                string there = Directory.CreateDirectory(Path.Combine(root, "there")).FullName;
+                Check(Platform.SameVolume(there, Path.Combine(root, "not-yet")) && Directory.GetDirectories(there).Length == 0, "same volume seen");
+                if (Directory.Exists("/proc")) Check(!Platform.SameVolume(there, "/proc"), "another volume seen");
+                Platform.SyncVolume(root);
+                Platform.ReplaceDurably(next, only);
+                using (var replaced = File.OpenHandle(only)) Platform.DropCache(replaced);
+                Check(File.ReadAllText(only) == "new" && !File.Exists(next), "a file is replaced and the folder synced");
             }
 
             byte[] data = new byte[(1 << 20) + 8];
@@ -340,11 +372,12 @@ public static partial class SelfTest
         Check(pv.AsSpan(0x10, 4).ToArray().All(b => b == 0) && pv.AsSpan(0x14).SequenceEqual(cval.AsSpan(0x14)), "policy zeroes only required_system_version");
 
         bool Rejects(string o, string s) { try { Probe.CheckOut(s, o); return false; } catch (ArgumentException) { return true; } }
-        Check(Rejects(@"H:\x", @"H:\"), "--out H:\\x rejected for SD H:\\");
-        Check(Rejects(@"h:\out", @"H:\"), "--out h:\\out rejected for SD H:\\");
-        Check(!Rejects(@"D:\git\dev\nxsd\out", @"H:\"), "--out on D: accepted");
-        Check(Rejects(@"D:\fake\out", @"D:\fake"), "--out inside a fake card rejected");
-        Check(!Rejects(@"D:\fakeout", @"D:\fake"), "--out beside a fake card accepted");
+        string card = OperatingSystem.IsWindows() ? @"H:\" : "/mnt/h", disk = OperatingSystem.IsWindows() ? @"D:\" : "/mnt/d";
+        Check(Rejects(Path.Combine(card, "x"), card), "--out inside the card root rejected");
+        Check(Rejects(Path.Combine(card.ToLowerInvariant(), "out"), card), "--out inside the card root rejected in another letter case");
+        Check(!Rejects(Path.Combine(disk, "git", "dev", "nxsd", "out"), card), "--out on another volume accepted");
+        Check(Rejects(Path.Combine(disk, "fake", "out"), Path.Combine(disk, "fake")), "--out inside a fake card rejected");
+        Check(!Rejects(Path.Combine(disk, "fakeout"), Path.Combine(disk, "fake")), "--out beside a fake card accepted");
         // Patch policy: only required_system_version is zeroed, extended_data_size stays
         var pv0 = new byte[0x30]; pv0[0] = 0x10; pv0[0x10] = 1; pv0[0x14] = 9;
         var pv1 = Cnmt.ApplyInstallerPolicy(0x81, pv0);

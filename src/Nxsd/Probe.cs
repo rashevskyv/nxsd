@@ -148,10 +148,12 @@ public partial class Probe
 
     internal static string Reg(string nintendoDir) => Path.Combine(nintendoDir, "Contents", "registered");
 
-    internal static LocalFileSystem Local(string root)
+    internal static IAttributeFileSystem Local(string root)
     {
         LocalFileSystem.Create(out var lfs, root, LocalFileSystem.PathMode.DefaultCaseSensitivity, false).ThrowIfFailure();   // false: never create the root
-        return lfs;
+        // "sdroot" is nxsd's own staged tree, never a card: only there a parts folder without the attribute counts as one file
+        bool staged = Path.GetFileName(Path.TrimEndingDirectorySeparator(root)) == "sdroot";
+        return OperatingSystem.IsLinux() ? new UnixAttributeFileSystem(lfs, root, staged) : lfs;
     }
 
     // Same layering as LibHac's SwitchFs.OpenSdCard. The NAX0 key depends on the path relative to the
@@ -278,7 +280,7 @@ public partial class Probe
         var found = new List<object>();
         if (ini.TryGetValue("nintendo_path", out var np))
         {
-            var rel = np.Trim('/', '\\').Replace('/', '\\');
+            var rel = np.Trim('/', '\\').Replace('\\', '/').Replace('/', Path.DirectorySeparatorChar);
             if (string.Equals(Path.GetFileName(rel), "Nintendo", StringComparison.OrdinalIgnoreCase)) cands.Add(("emuMMC", Path.Combine(sd, rel)));
             else found.Add(new { label = "emuMMC", error = "nintendo_path does not end in 'Nintendo'; refused" });
         }
@@ -308,7 +310,7 @@ public partial class Probe
         var d = new Dictionary<string, object>();
         R["nand"] = d;
         if (string.IsNullOrEmpty(iniPath)) throw new InvalidDataException("emummc.ini has no path= value");
-        string dir = Path.Combine(sd, iniPath.Trim('/', '\\').Replace('/', '\\'), "eMMC");
+        string dir = Path.Combine(sd, iniPath.Trim('/', '\\').Replace('\\', '/').Replace('/', Path.DirectorySeparatorChar), "eMMC");
         var files = Directory.GetFiles(dir).Where(f => Regex.IsMatch(Path.GetFileName(f), @"^\d\d$")).OrderBy(f => Path.GetFileName(f), StringComparer.Ordinal).ToList();
         if (files.Count == 0) throw new FileNotFoundException("no two-digit raw GPP part files in " + dir);
         d["part_files"] = files.Select(f => Path.GetFileName(f)).ToList();

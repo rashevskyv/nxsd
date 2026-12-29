@@ -11,7 +11,7 @@ namespace Nxsd;
 public static class McpServer
 {
     const string ProtocolVersion = "2025-06-18";
-    const string Version = "0.1.0";
+    const string Version = "0.2.0";
     const int MaxOutputChars = 4 << 20;
 
     sealed record Tool(string Name, string Description, string[] Required, JsonObject Props,

@@ -2,8 +2,24 @@
 
 Reads a Nintendo Switch SD card on the PC, with the owner's own keys. Stage 0 is a read-only probe.
 
-Download `nxsd.exe` from [Releases](https://github.com/rashevskyv/nxsd/releases). It runs on 64-bit
-Windows and needs no .NET runtime. To build it yourself:
+Download from [Releases](https://github.com/rashevskyv/nxsd/releases):
+
+| System | File |
+|---|---|
+| Windows 64-bit | `nxsd.exe` |
+| Linux x86-64 | `nxsd` (run `chmod +x nxsd` first) |
+
+Neither file needs a .NET runtime. There is no macOS build: macOS gives no way to set the FAT archive
+attribute of a folder without root, and the console needs that attribute.
+
+### Linux
+
+- Linux support is new. It is **not tested on a real card or console yet**. Back up the card before the first `apply`.
+- Mount the card with the kernel `vfat` driver (FAT32) or `exfat` driver (Linux 6.7 or later), as your own user.
+  A FUSE driver does not work. `apply` checks this and stops before it installs anything.
+- Eject the card with "Safely remove" before you take it out.
+
+To build it yourself:
 
     dotnet build src/Nxsd -c Release
     nxsd selftest
