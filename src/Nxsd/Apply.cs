@@ -1028,6 +1028,7 @@ public class Apply
             Log("moved to trash: " + from);
         }
         foreach (var move in moves) { Step("moving to trash", move.from); MoveToTrash(move.from, move.to); }
+        Platform.SyncVolume(sd);   // the manifest is durable at once, so the moves it describes must be too
         foreach (var copy in copies)
         {
             if (copy.replacement is { } replacement)
@@ -1037,6 +1038,7 @@ public class Apply
                 Log($"replacing {replacement.from}: SHA-256 does not match the content ID");
                 Step("replacing (moving old copy to trash)", replacement.from);
                 MoveToTrash(replacement.from, replacement.to);
+                Platform.SyncVolume(sd);   // before the manifest says there is a new folder here
             }
             Step("writing", $"{copy.id}.nca ({Size(copy.parts.Sum(part => new FileInfo(part).Length))}, {copy.parts.Length} part(s)) to {copy.folder}");
             string bucket = Path.GetDirectoryName(copy.folder);
