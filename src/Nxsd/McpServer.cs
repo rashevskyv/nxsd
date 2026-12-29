@@ -66,6 +66,8 @@ public static class McpServer
         var args = p["arguments"] as JsonObject ?? new JsonObject();
         var tool = Tools().FirstOrDefault(t => t.Name == name);
         if (tool == null) return Error(id, -32602, "unknown tool: " + name);
+        foreach (var key in args.Select(kv => kv.Key))   // a misspelled "remove" must not install without it
+            if (!tool.Props.ContainsKey(key)) return Result(id, ToolResult("unknown argument: " + key, true));
         foreach (var r in tool.Required)
             if (args[r] is null) return Result(id, ToolResult("missing argument: " + r, true));
         if ((tool.NeedsConfirm?.Invoke(args) ?? false) && !Flag(args, "confirm"))
@@ -135,7 +137,7 @@ public static class McpServer
             a => L(new[] { "inspect", "--sd", T(a, "sd") }, Opt(a, "keys", "--keys"), Many(a, "nsp", "--nsp"),
                 Opt(a, "out", "--out"), If(Flag(a, "stream"), "--stream"))),
 
-        new("stage", "Prepares packages in the work folder. remove and move change the card: they need confirm true.",
+        new("stage", "Prepares packages in the work folder. remove, move and discard_rollback need confirm true.",
             ["sd", "work"], Obj(("sd", StrProp(SdDesc)), ("work", StrProp(WorkDesc)), ("keys", StrProp(KeysDesc)),
                 ("nsp", ListProp("Package files to stage")), ("remove", ListProp("Title IDs to remove from the card")),
                 ("move", ListProp("Title IDs to move from the card to internal memory")),
@@ -144,7 +146,7 @@ public static class McpServer
             a => L(new[] { "stage", "--sd", T(a, "sd"), "--work", T(a, "work") }, Opt(a, "keys", "--keys"),
                 Many(a, "nsp", "--nsp"), Each(a, "remove", "--remove"), Each(a, "move", "--move"),
                 Opt(a, "prestaged", "--prestaged"), If(Flag(a, "discard_rollback"), "--discard-rollback")),
-            a => Strings(a, "remove").Any() || Strings(a, "move").Any()),
+            a => Strings(a, "remove").Any() || Strings(a, "move").Any() || Flag(a, "discard_rollback")),
 
         new("apply", "Writes staged packages to the card. Needs confirm true.",
             ["sd", "work"], Obj(("sd", StrProp(SdDesc)), ("work", StrProp(WorkDesc)), ("keys", StrProp(KeysDesc)),
@@ -222,14 +224,36 @@ public static class McpServer
         ("type", S("string")), ("enum", new JsonArray(values.Select(v => (JsonNode?)S(v)).ToArray())), ("description", S(d)));
 
     static string T(JsonObject a, string k) => Text(a, k) ?? throw new ArgumentException("missing argument: " + k);
-    static string? Text(JsonObject a, string k) => a[k] is JsonValue v && v.TryGetValue(out string? s) ? s : null;
-    static bool Flag(JsonObject a, string k) => a[k] is JsonValue v && v.TryGetValue(out bool b) && b;
-    static IEnumerable<string> Strings(JsonObject a, string k) =>
-        a[k] is JsonArray arr ? arr.Select(n => n!.GetValue<string>()) : Array.Empty<string>();
+    // A value of the wrong type is an error: dropping it would run a different command.
+    static string? Text(JsonObject a, string k) => a[k] switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue(out string? s) => s,
+        _ => throw new ArgumentException(k + " must be a string"),
+    };
+    static bool Flag(JsonObject a, string k) => a[k] switch
+    {
+        null => false,
+        JsonValue v when v.TryGetValue(out bool b) => b,
+        _ => throw new ArgumentException(k + " must be true or false"),
+    };
+    static string[] Strings(JsonObject a, string k) => a[k] switch
+    {
+        null => [],
+        JsonArray arr => arr.Select(n => n is JsonValue v && v.TryGetValue(out string? s)
+            ? s : throw new ArgumentException(k + " must be a list of strings")).ToArray(),
+        _ => throw new ArgumentException(k + " must be a list of strings"),
+    };
     static IEnumerable<string> Opt(JsonObject a, string k, string flag) =>
         Text(a, k) is { } s ? new[] { flag, s } : Array.Empty<string>();
-    static IEnumerable<string> Many(JsonObject a, string k, string flag) =>
-        Strings(a, k).Any() ? new[] { flag }.Concat(Strings(a, k)) : Array.Empty<string>();
+    // The parser ends a file list at the next "--": such an item would become an option of its own.
+    static IEnumerable<string> Many(JsonObject a, string k, string flag)
+    {
+        var items = Strings(a, k);
+        if (items.Any(s => s.StartsWith("--", StringComparison.Ordinal)))
+            throw new ArgumentException(k + " items cannot start with --");
+        return items.Length > 0 ? items.Prepend(flag) : Array.Empty<string>();
+    }
     static IEnumerable<string> Each(JsonObject a, string k, string flag) =>
         Strings(a, k).SelectMany(s => new[] { flag, s });
     static IEnumerable<string> If(bool on, string flag) => on ? new[] { flag } : Array.Empty<string>();

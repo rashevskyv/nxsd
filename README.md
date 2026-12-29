@@ -2,6 +2,9 @@
 
 Reads a Nintendo Switch SD card on the PC, with the owner's own keys. Stage 0 is a read-only probe.
 
+Download `nxsd.exe` from [Releases](https://github.com/rashevskyv/nxsd/releases). It runs on 64-bit
+Windows and needs no .NET runtime. To build it yourself:
+
     dotnet build src/Nxsd -c Release
     nxsd selftest
     nxsd probe --sd H:\ [--out D:\git\dev\nxsd\out]
@@ -44,13 +47,17 @@ It exits with 0 on success and 1 for mismatches, missing IDs, or read errors.
 Each tool runs the same command line as above, so the commands stay the only implementation.
 Add it to Claude Code with:
 
-    claude mcp add --transport stdio nxsd -- "D:\git\dev\nxsd\src\Nxsd\bin\Release\net10.0\nxsd.exe" mcp
+    claude mcp add --transport stdio nxsd -- "C:\path\to\nxsd.exe" mcp
 
 Read-only tools: `selftest`, `probe`, `preflight`, `index_dump`, `verify_meta`, `list_save`,
 `scan_saves`, `verify_nca`, `inspect`, `restore_plan`, `pending`, `check_target`.
 
-Tools that change the card or the work folder: `stage` (only with `remove` or `move`), `apply`,
-`restore`, `dismiss`, `purge_trash`. Each needs `"confirm": true`, or it returns an error and
-does nothing. `restore` with `force` can overwrite newer data. `purge_trash` and `dismiss` cannot be undone.
+Tools that change the card or the work folder: `stage` (only with `remove`, `move` or
+`discard_rollback`), `apply`, `restore`, `dismiss`, `purge_trash`. Each needs `"confirm": true`, or
+it returns an error and does nothing. `restore` with `force` can overwrite newer data. `purge_trash`,
+`dismiss` and `discard_rollback` cannot be undone.
+
+An unknown argument, a wrong type, or a file name that starts with `--` is an error.
 
 A tool's output is its exit code and the command's text output. A call can run for minutes.
+The server answers nothing else during that time, so do not stop it while `apply` runs.
